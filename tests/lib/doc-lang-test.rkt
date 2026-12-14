@@ -206,6 +206,9 @@
     (check-policy "fun f(): 1\n"
                   #:uri "file:///tmp/demo.rhm"
                   #:status 'missing #:language 'rhombus #:body-mode 'non-sexp)
+    (check-policy "println {hello}\n"
+                  #:uri "file:///tmp/demo.lxy"
+                  #:status 'missing #:language 'lexy #:body-mode 'non-sexp)
     (check-policy "@title{demo}\n"
                   #:uri "file:///tmp/demo.scrbl"
                   #:status 'missing #:language 'scribble #:body-mode 'non-sexp)

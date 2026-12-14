@@ -280,7 +280,7 @@
                       #:format? #f)
     (Language-Spec~kw #:name 'lexy
                       #:name-rx #px"^lexy$"
-                      #:suffixes '("lexy")
+                      #:suffixes '("lxy")
                       #:body-mode 'non-sexp
                       #:format? #f)
     (Language-Spec~kw #:name 'racket-data

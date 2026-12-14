@@ -36,7 +36,7 @@
   (when (with-handlers ([exn:missing-module? (lambda (_) #f)])
           (dynamic-require 'lexy/lexpr 'read-lexpr-token-spans (lambda () #f)))
     (test-case "Lexy full and range tokens survive failed expansion and edits"
-      (define uri "file:///time.lexy")
+      (define uri "file:///time.lxy")
       (define full "textDocument/semanticTokens/full")
       (define range "textDocument/semanticTokens/range")
       (with-document uri "#lang lexy\nprintln {It took @(after - before) seconds}\n"
