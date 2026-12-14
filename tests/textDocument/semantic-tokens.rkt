@@ -29,3 +29,43 @@
         (for ([method (in-list '("textDocument/semanticTokens/full"
                                  "textDocument/semanticTokens/range"))])
           (check-true (pair? (hash-ref (lsp-result! lsp method uri range-params) 'data))))))))
+
+(module+ test
+  ;; Lexy is an optional language package. Exercise its actual reader when
+  ;; present, through the same request handlers and edit path as an editor.
+  (when (with-handlers ([exn:missing-module? (lambda (_) #f)])
+          (dynamic-require 'lexy/lexpr 'read-lexpr-token-spans (lambda () #f)))
+    (test-case "Lexy full and range tokens survive failed expansion and edits"
+      (define uri "file:///time.lexy")
+      (define full "textDocument/semanticTokens/full")
+      (define range "textDocument/semanticTokens/range")
+      (with-document uri "#lang lexy\nprintln {It took @(after - before) seconds}\n"
+        (lambda (lsp)
+          ;; Five fields per token: delta line, delta column, length, type,
+          ;; modifiers. The escape marker and the infix operator are distinct.
+          (check-equal? (lsp-result! lsp full uri)
+                        (json {#:data '(1 0 7 0 0 0 9 8 2 0 0 8 1 6 0
+                                        0 2 5 0 0 0 6 1 6 0 0 2 6 0 0
+                                        0 7 8 2 0)}))
+          (check-equal? (lsp-result! lsp range uri
+                                     (json {#:range (->jsexpr (Range (Pos 1 19) (Pos 1 33)))}))
+                        (json {#:data '(1 19 5 0 0 0 6 1 6 0 0 2 6 0 0)}))
+          ;; CRLF consumes two buffer characters; 😀 occupies two UTF-16
+          ;; units. The unmatched parenthesis represents an in-progress edit.
+          (change! lsp uri "#lang lexy\r\n{😀 @(x + 2" 1)
+          (client-wait-notification lsp)
+          (check-equal? (lsp-result! lsp full uri)
+                        (json {#:data '(1 1 3 2 0 0 3 1 6 0 0 2 1 0 0
+                                        0 2 1 6 0 0 2 1 3 0)}))
+          ;; A range inside a commented multiline unit includes only the
+          ;; requested line. The blank line has no zero-length token.
+          (change! lsp uri "#lang lexy\nx #;{a\n\nb} y" 2)
+          (client-wait-notification lsp)
+          (check-equal? (lsp-result! lsp range uri
+                                     (json {#:range (->jsexpr (Range (Pos 2 0) (Pos 3 2)))}))
+                        (json {#:data '(3 0 2 5 0)}))
+          ;; A language change invalidates the reader cache.
+          (change! lsp uri "#lang racket/base\n#;ignored\n(" 3)
+          (client-wait-notification lsp)
+          (check-equal? (lsp-result! lsp full uri)
+                        (json {#:data '(1 0 9 5 0)})))))))

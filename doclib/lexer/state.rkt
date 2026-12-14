@@ -7,7 +7,8 @@
          "snapshot.rkt"
          "token-tree.rkt"
          "tree-query.rkt"
-         racket/contract)
+         racket/contract
+         racket/match)
 
 ;; `LexerState` groups the flat snapshot, language policy, and a lazy
 ;; body-forest cache. Documents keep one LexerState instead of separate caches
@@ -15,7 +16,8 @@
 (struct/contract LexerState
   ([snapshot LexerSnapshot?]
    [language-policy Language-Policy?]
-   [body-forest-cache (lazy-cache-of Token-Forest?)])
+   [body-forest-cache (lazy-cache-of Token-Forest?)]
+   [lexy-token-cache (lazy-cache-of (or/c #f (listof SemanticToken?)))])
   #:transparent)
 
 (define/contract (build-lexer-snapshot text [uri #f])
@@ -56,7 +58,35 @@
   (define policy (lexer-language-policy (LexerSnapshot-text snapshot)
                                         (LexerSnapshot-tokens snapshot)
                                         uri))
-  (LexerState snapshot policy (make-lazy-cache)))
+  (LexerState snapshot policy (make-lazy-cache) (make-lazy-cache)))
+
+;; Lexy is optional. Its reader reports source leaves even when the program
+;; cannot expand. Keep those offsets tied to this immutable buffer snapshot.
+(define (lexer-state-lexy-tokens state)
+  (and (eq? (Language-Policy-policy-language (LexerState-language-policy state)) 'lexy)
+       (call-with-lazy-cache! (LexerState-lexy-token-cache state)
+                              (lambda () (snapshot-lexy-tokens (LexerState-snapshot state))))))
+
+(define (snapshot-lexy-tokens snapshot)
+  (define start
+    (match (parse-language-header snapshot)
+      [(HashLang-Header _ range _) (CharRange-end range)]
+      [(Missing-Header) 0]
+      [_ #f]))
+  (define read-spans
+    (with-handlers ([exn:missing-module? (lambda (_) #f)])
+      (dynamic-require 'lexy/lexpr 'read-lexpr-token-spans (lambda () #f))))
+  (and start read-spans
+       (for/list ([span (in-list (read-spans (substring (LexerSnapshot-text snapshot) start)))])
+         (match-define (list from to kind) span)
+         (define type
+           (case kind
+             [(symbol) SemanticTokenType-variable]
+             [(operator) SemanticTokenType-operator]
+             [(number) SemanticTokenType-number]
+             [(string) SemanticTokenType-string]
+             [(comment) SemanticTokenType-comment]))
+         (SemanticToken (+ start from) (+ start to) type '()))))
 
 (define (lexer-state-body-forest state)
   (call-with-lazy-cache!
@@ -106,6 +136,7 @@
          build-lexer-state
          build-snapshot-token-forest
          lexer-state-body-mode
+         lexer-state-lexy-tokens
          lexer-state-body-forest
          lexer-state-token-at
          lexer-state-symbol-at

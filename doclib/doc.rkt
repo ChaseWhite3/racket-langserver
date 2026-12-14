@@ -16,7 +16,8 @@
          "internal-types.rkt"
          "lexer.rkt"
          (only-in "lexer/state.rkt"
-                  lexer-state-body-forest)
+                  lexer-state-body-forest
+                  lexer-state-lexy-tokens)
          (only-in "lexer/token-tree.rkt"
                   Token-Leaf? Token-Leaf-span
                   Token-List? Token-List-children
@@ -445,19 +446,12 @@
     [else '()]))
 
 ;; Return semantic tokens whose spans intersect [pos-start, pos-end), merging
-;; trace tokens with current lexer-derived sexp-comment tokens.
+;; expansion data with current reader or lexer tokens.
 (define/contract (doc-range-tokens doc range)
   (-> Doc? Range? (listof SemanticToken?))
   (define pos-start (clamped-abs-pos doc (Range-start range)))
   (define pos-end (clamped-abs-pos doc (Range-end range)))
-  (split-semantic-tokens-by-line
-    doc
-    (filter (λ (token)
-              (char-range-intersect?
-                (SemanticToken-start token)
-                (SemanticToken-end token)
-                pos-start pos-end))
-            (doc-semantic-tokens doc))))
+  (split-semantic-tokens-by-line doc (doc-semantic-tokens doc) pos-start pos-end))
 
 (define (doc-sexp-comment-semantic-tokens doc)
   (for/list ([span (in-list (lexer-state-sexp-comment-spans (doc-lexer-state doc)))])
@@ -466,9 +460,18 @@
 (define (doc-semantic-tokens doc)
   (define trace-tokens
     (sort (send (Doc-trace doc) get-semantic-tokens) < #:key SemanticToken-start))
-  (define sexp-comment-tokens
-    (sort (doc-sexp-comment-semantic-tokens doc) < #:key SemanticToken-start))
-  (merge-semantic-tokens trace-tokens sexp-comment-tokens))
+  (define lexy-tokens (lexer-state-lexy-tokens (doc-lexer-state doc)))
+  (cond
+    [lexy-tokens
+     ;; A current expansion can refine an identifier to a function or add
+     ;; definition modifiers. Old trace ranges may now be inside literal text.
+     (if (doc-trace-latest? doc)
+         (merge-semantic-tokens lexy-tokens trace-tokens)
+         lexy-tokens)]
+    [else
+     (define sexp-comment-tokens
+       (sort (doc-sexp-comment-semantic-tokens doc) < #:key SemanticToken-start))
+     (merge-semantic-tokens trace-tokens sexp-comment-tokens)]))
 
 (define (merge-semantic-tokens tokens high-priority-tokens [merged '()])
   (define (continue-merge tokens merged)
@@ -498,17 +501,21 @@
         [else
          (merge-non-empty-stream tokens high-priority-tokens merged)]))
 
-(define (split-semantic-tokens-by-line doc tokens)
+(define (split-semantic-tokens-by-line doc tokens range-start range-end)
   (for*/list ([token (in-list tokens)]
               [tstart (in-value (SemanticToken-start token))]
               [tend (in-value (SemanticToken-end token))]
+              [from (in-value (max tstart range-start))]
+              [to (in-value (min tend range-end))]
+              #:when (< from to)
               [type (in-value (SemanticToken-type token))]
               [modifiers (in-value (SemanticToken-modifiers token))]
-              [start-line (in-value (Pos-line (doc-abs-pos->pos doc tstart)))]
-              [end-line (in-value (Pos-line (doc-abs-pos->pos doc (sub1 tend))))]
+              [start-line (in-value (Pos-line (doc-abs-pos->pos doc from)))]
+              [end-line (in-value (Pos-line (doc-abs-pos->pos doc (sub1 to))))]
               [line (in-range start-line (add1 end-line))]
               [start (in-value (max tstart (doc-line-start-abs-pos doc line)))]
-              [end (in-value (min tend (doc-line-end-abs-pos doc line)))])
+              [end (in-value (min tend (doc-line-end-abs-pos doc line)))]
+              #:when (< start end))
     (SemanticToken start end type modifiers)))
 
 (define/contract (doc-token-at doc pos)

@@ -378,7 +378,8 @@
   [string "string"]
   [number "number"]
   [regexp "regexp"]
-  [comment "comment"])
+  [comment "comment"]
+  [operator "operator"])
 
 (define-json-enum SemanticTokenModifier
   [definition "definition"])
@@ -399,7 +400,8 @@
         SemanticTokenType-string
         SemanticTokenType-number
         SemanticTokenType-regexp
-        SemanticTokenType-comment))
+        SemanticTokenType-comment
+        SemanticTokenType-operator))
 
 ;; The order of this list is irrelevant, similar to *semantic-token-types*.
 (define *semantic-token-modifiers*

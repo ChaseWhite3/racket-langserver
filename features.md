@@ -258,13 +258,14 @@ Called by the editor before the rename dialog opens to check whether renaming is
 
 Language behavior: same as Rename.
 
-## Semantic Tokens *(expansion for 2 of 3 sources)*
+## Semantic Tokens
 
 Provides semantic syntax highlighting with token types like function, variable, string, number, and comment. Combines analysis from these sources:
 
 - DrRacket-style highlighting from check-syntax (needs expansion).
 - Traverse the syntax tree (needs expansion).
 - Sexp comment detection via the lexer, works without expansion.
+- For `#lang lexy`, the optional Lexy reader reports literal text, escape markers, identifiers, operators, numbers, and comments directly from the current buffer. It can highlight embedded code while a quotation is unfinished. A successful expansion of the same buffer can refine the reader’s classifications.
 
 Supports highlighting the full document or a specified range. Delta (incremental) highlighting is not yet implemented.
 
