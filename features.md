@@ -265,7 +265,7 @@ Provides semantic syntax highlighting with token types like function, variable, 
 - DrRacket-style highlighting from check-syntax (needs expansion).
 - Traverse the syntax tree (needs expansion).
 - Sexp comment detection via the lexer, works without expansion.
-- For `#lang lexy`, the optional Lexy reader reports literal text, escape markers, identifiers, operators, numbers, and comments directly from the current buffer. It can highlight embedded code while a quotation is unfinished. A successful expansion of the same buffer can refine the reader’s classifications.
+- For `#lang lexy`, the optional Lexy reader reports literal text, escape markers, identifiers, operators, numbers, and comments directly from the current buffer. The Rhombus adapter also identifies form heads such as `fun` and `match`, the `open` import modifier, and names in calls such as `record(x)`. It can highlight embedded code while a quotation is unfinished. A successful expansion of the same buffer can refine the reader’s classifications.
 
 Supports highlighting the full document or a specified range. Delta (incremental) highlighting is not yet implemented.
 

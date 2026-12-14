@@ -31,6 +31,17 @@
           (check-true (pair? (hash-ref (lsp-result! lsp method uri range-params) 'data))))))))
 
 (module+ test
+  (when (with-handlers ([exn:missing-module? (lambda (_) #f)])
+          (dynamic-require 'lexy/shrubbery 'read-lexy-token-spans (lambda () #f)))
+    (test-case "Lexy distinguishes form heads, callees and ordinary names"
+      (define uri "file:///demo.lxy")
+      (with-document uri "#lang lexy\nfun record(x) :\n  println(x)\n"
+        (lambda (lsp)
+          (check-equal?
+            (lsp-result! lsp "textDocument/semanticTokens/full" uri)
+            (json {#:data '(1 0 3 7 0 0 4 6 1 0 0 7 1 0 0
+                            1 2 7 1 0 0 8 1 0 0)}))))))
+
   ;; Lexy is an optional language package. Exercise its actual reader when
   ;; present, through the same request handlers and edit path as an editor.
   (when (with-handlers ([exn:missing-module? (lambda (_) #f)])

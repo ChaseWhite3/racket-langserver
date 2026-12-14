@@ -73,15 +73,20 @@
       [(HashLang-Header _ range _) (CharRange-end range)]
       [(Missing-Header) 0]
       [_ #f]))
-  (define read-spans
+  (define (lookup-reader module name)
     (with-handlers ([exn:missing-module? (lambda (_) #f)])
-      (dynamic-require 'lexy/lexpr 'read-lexpr-token-spans (lambda () #f))))
+      (dynamic-require module name (lambda () #f))))
+  (define read-spans
+    (or (lookup-reader 'lexy/shrubbery 'read-lexy-token-spans)
+        (lookup-reader 'lexy/lexpr 'read-lexpr-token-spans)))
   (and start read-spans
        (for/list ([span (in-list (read-spans (substring (LexerSnapshot-text snapshot) start)))])
          (match-define (list from to kind) span)
          (define type
            (case kind
              [(symbol) SemanticTokenType-variable]
+             [(keyword) SemanticTokenType-keyword]
+             [(function) SemanticTokenType-function]
              [(operator) SemanticTokenType-operator]
              [(number) SemanticTokenType-number]
              [(string) SemanticTokenType-string]
