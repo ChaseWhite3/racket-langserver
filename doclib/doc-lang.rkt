@@ -283,6 +283,11 @@
                       #:suffixes '("lxy")
                       #:body-mode 'non-sexp
                       #:format? #f)
+    (Language-Spec~kw #:name 'closer/meanings
+                      #:name-rx #px"^closer/meanings$"
+                      #:suffixes '()
+                      #:body-mode 'non-sexp
+                      #:format? #f)
     (Language-Spec~kw #:name 'racket-data
                       #:name-rx #f
                       #:suffixes '("rktd")

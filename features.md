@@ -266,6 +266,8 @@ Provides semantic syntax highlighting with token types like function, variable, 
 - Traverse the syntax tree (needs expansion).
 - Sexp comment detection via the lexer, works without expansion.
 - For `#lang lexy`, the optional Lexy reader reports literal text, escape markers, identifiers, operators, numbers, and comments directly from the current buffer. The Rhombus adapter also identifies form heads such as `fun` and `match`, the `open` import modifier, and names in calls such as `record(x)`. It can highlight embedded code while a quotation is unfinished. A successful expansion of the same buffer can refine the reader’s classifications.
+- A language selected by `#lang reader` can publish `racket-langserver:semantic-token-spans` through its reader info. The procedure receives the current body string starting immediately after the reader directive. It returns sorted, disjoint `(start end type modifier ...)` lists using zero-based character offsets and an exclusive end. Types and modifiers are symbols from the server's semantic token legend. The server uses this result for full and range requests and falls back to its normal highlighting when the hook is unavailable. Relative readers resolve from the document directory.
+- A span can include a hash between its type and modifiers. Its optional `'hover` entry supplies Markdown for that occurrence. Its optional `'definition` entry is a zero-argument procedure returning a Racket `srcloc` with a complete source path, position and span, or `#f`. The server calls it on Go to Definition and uses ordinary binding lookup if the target is unavailable.
 
 Supports highlighting the full document or a specified range. Delta (incremental) highlighting is not yet implemented.
 

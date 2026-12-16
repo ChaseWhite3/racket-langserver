@@ -151,10 +151,14 @@
               (format "~a\n\n~a" heading body)
               heading))]))
 
-;; Documentation/signature alone does not open a card.
+;; A reader can supply standalone documentation for a surface form. An
+;; expansion-derived link or signature alone still does not open a card.
 (define (hover-card-opens? card)
   (or (Hover-Card-type card)
       (Hover-Card-annotation card)
+      (match (Hover-Card-documentation card)
+        [(Hover-Documentation body #f) (non-empty-text? body)]
+        [_ #f])
       (and (Hover-Card-definition card)
            (eq? (Hover-Definition-kind (Hover-Card-definition card)) 'source))))
 

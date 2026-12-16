@@ -1,23 +1,28 @@
 #lang racket/base
 
 (require "../../common/interfaces.rkt"
+         "../../common/interval-map.rkt"
+         "../../common/path-util.rkt"
          "../doc-lang.rkt"
          "../lazy-cache.rkt"
+         "../textbuffer/text-port.rkt"
          "scan.rkt"
          "snapshot.rkt"
          "token-tree.rkt"
          "tree-query.rkt"
          racket/contract
-         racket/match)
+         racket/match
+         racket/path)
 
 ;; `LexerState` groups the flat snapshot, language policy, and a lazy
 ;; body-forest cache. Documents keep one LexerState instead of separate caches
 ;; for snapshot, language, and forest.
+(struct reader-analysis (tokens details) #:transparent)
 (struct/contract LexerState
   ([snapshot LexerSnapshot?]
    [language-policy Language-Policy?]
    [body-forest-cache (lazy-cache-of Token-Forest?)]
-   [lexy-token-cache (lazy-cache-of (or/c #f (listof SemanticToken?)))])
+   [reader-token-cache (lazy-cache-of (or/c #f reader-analysis?))])
   #:transparent)
 
 (define/contract (build-lexer-snapshot text [uri #f])
@@ -60,38 +65,91 @@
                                         uri))
   (LexerState snapshot policy (make-lazy-cache) (make-lazy-cache)))
 
-;; Lexy is optional. Its reader reports source leaves even when the program
-;; cannot expand. Keep those offsets tied to this immutable buffer snapshot.
-(define (lexer-state-lexy-tokens state)
-  (and (eq? (Language-Policy-policy-language (LexerState-language-policy state)) 'lexy)
-       (call-with-lazy-cache! (LexerState-lexy-token-cache state)
-                              (lambda () (snapshot-lexy-tokens (LexerState-snapshot state))))))
+(define (lookup-reader module name)
+  (with-handlers ([exn:missing-module? (lambda (_) #f)])
+    (dynamic-require module name (lambda () #f))))
 
-(define (snapshot-lexy-tokens snapshot)
-  (define start
-    (match (parse-language-header snapshot)
-      [(HashLang-Header _ range _) (CharRange-end range)]
-      [(Missing-Header) 0]
-      [_ #f]))
-  (define (lookup-reader module name)
-    (with-handlers ([exn:missing-module? (lambda (_) #f)])
-      (dynamic-require module name (lambda () #f))))
-  (define read-spans
-    (or (lookup-reader 'lexy/shrubbery 'read-lexy-token-spans)
-        (lookup-reader 'lexy/lexpr 'read-lexpr-token-spans)))
-  (and start read-spans
-       (for/list ([span (in-list (read-spans (substring (LexerSnapshot-text snapshot) start)))])
-         (match-define (list from to kind) span)
-         (define type
-           (case kind
-             [(symbol) SemanticTokenType-variable]
-             [(keyword) SemanticTokenType-keyword]
-             [(function) SemanticTokenType-function]
-             [(operator) SemanticTokenType-operator]
-             [(number) SemanticTokenType-number]
-             [(string) SemanticTokenType-string]
-             [(comment) SemanticTokenType-comment]))
-         (SemanticToken (+ start from) (+ start to) type '()))))
+(define (lexy-span-reader)
+  (or (lookup-reader 'lexy/shrubbery 'read-lexy-token-spans)
+      (lookup-reader 'lexy/lexpr 'read-lexpr-token-spans)))
+
+(define token-types
+  (for/hasheq ([type (in-list *semantic-token-types*)])
+    (values (SemanticTokenType-v type) type)))
+
+(define token-modifiers
+  (for/hasheq ([mod (in-list *semantic-token-modifiers*)])
+    (values (SemanticTokenModifier-v mod) mod)))
+
+(define (reader-spans->tokens read-spans text start)
+  (define body (substring text start))
+  (define details (make-interval-map))
+  (for/fold ([out '()] [previous-end 0] #:result (reader-analysis (reverse out) details))
+            ([span (in-list (read-spans body))])
+    (match-define (list* from to kind tail) span)
+    (unless (and (exact-nonnegative-integer? from) (exact-nonnegative-integer? to)
+                 (<= previous-end from) (< from to) (<= to (string-length body)))
+      (error 'reader-spans->tokens "invalid reader token range"))
+    (define mods
+      (match tail
+        [(cons (? hash? info) mods)
+         (interval-map-set! details (+ start from) (+ start to) info)
+         mods]
+        [_ tail]))
+    (define token
+      (SemanticToken (+ start from) (+ start to)
+                     (hash-ref token-types (if (eq? kind 'symbol) 'variable kind))
+                     (for/list ([m (in-list mods)]) (hash-ref token-modifiers m))))
+    (values (cons token out) to)))
+
+;; Resolve an explicit relative reader at the document, exactly as Racket
+;; does. A reader that doesn't publish tokens keeps the usual trace fallback.
+(define (custom-reader-tokens text start uri)
+  (with-handlers ([exn:fail? (lambda (_) #f)])
+    (define dir (and uri (file-uri? uri) (path-only (uri->path uri))))
+    (parameterize ([current-directory (or dir (current-directory))]
+                   [current-load-relative-directory dir])
+      (define info (read-language (open-input-string text) (lambda () #f)))
+      (define reader (and info (info 'racket-langserver:semantic-token-spans #f)))
+      (and reader (reader-spans->tokens reader text start)))))
+
+;; The optional Lexy experiment identifies the Closer surface forms in
+;; native shrubbery and supplies the same role help as the Lexpr reader.
+(define (closer-role-analysis text start)
+  (define reader (lookup-reader 'lexy/experiments/closer-steps/native-roles 'native-step-token-spans))
+  (and reader
+       (with-handlers ([exn:fail:read? (lambda (_) #f)])
+         (reader-spans->tokens (lambda (body) (reader (open-input-text body))) text start))))
+
+(define (lexer-state-reader-analysis state uri)
+  (define policy (LexerState-language-policy state))
+  (define lang (Language-Policy-policy-language policy))
+  (and (memq lang '(lexy closer/meanings unrecognized-language))
+       (call-with-lazy-cache!
+        (LexerState-reader-token-cache state)
+        (lambda ()
+          (define snapshot (LexerState-snapshot state))
+          (define text (LexerSnapshot-text snapshot))
+          (match (parse-language-header snapshot)
+            [(or (HashLang-Header _ _ _) (Missing-Header)) #:when (eq? lang 'lexy)
+             (define range (Language-Policy-header-range policy))
+             (define reader (lexy-span-reader))
+             (and reader (reader-spans->tokens reader text (if range (CharRange-end range) 0)))]
+            [(HashLangReader-Header _ range _)
+             (custom-reader-tokens text (CharRange-end range) uri)]
+            [(HashLang-Header '("closer/meanings") range _)
+             (closer-role-analysis text (CharRange-end range))]
+            [_ #f])))))
+
+(define (lexer-state-reader-tokens state uri)
+  (define analysis (lexer-state-reader-analysis state uri))
+  (and analysis (reader-analysis-tokens analysis)))
+
+(define (lexer-state-reader-details state uri pos)
+  (define analysis (lexer-state-reader-analysis state uri))
+  (if analysis
+      (interval-map-ref/bounds (reader-analysis-details analysis) pos #f)
+      (values #f #f #f)))
 
 (define (lexer-state-body-forest state)
   (call-with-lazy-cache!
@@ -141,7 +199,8 @@
          build-lexer-state
          build-snapshot-token-forest
          lexer-state-body-mode
-         lexer-state-lexy-tokens
+         lexer-state-reader-tokens
+         lexer-state-reader-details
          lexer-state-body-forest
          lexer-state-token-at
          lexer-state-symbol-at

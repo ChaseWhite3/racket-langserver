@@ -17,7 +17,8 @@
          "lexer.rkt"
          (only-in "lexer/state.rkt"
                   lexer-state-body-forest
-                  lexer-state-lexy-tokens)
+                  lexer-state-reader-details
+                  lexer-state-reader-tokens)
          (only-in "lexer/token-tree.rkt"
                   Token-Leaf? Token-Leaf-span
                   Token-List? Token-List-children
@@ -460,14 +461,19 @@
 (define (doc-semantic-tokens doc)
   (define trace-tokens
     (sort (send (Doc-trace doc) get-semantic-tokens) < #:key SemanticToken-start))
-  (define lexy-tokens (lexer-state-lexy-tokens (doc-lexer-state doc)))
+  (define state (doc-lexer-state doc))
+  (define reader-tokens (lexer-state-reader-tokens state (Doc-uri doc)))
   (cond
-    [lexy-tokens
-     ;; A current expansion can refine an identifier to a function or add
-     ;; definition modifiers. Old trace ranges may now be inside literal text.
-     (if (doc-trace-latest? doc)
-         (merge-semantic-tokens lexy-tokens trace-tokens)
-         lexy-tokens)]
+    [reader-tokens
+     (cond
+       [(not (doc-trace-latest? doc)) reader-tokens]
+       [else
+        (case (Language-Policy-policy-language (LexerState-language-policy state))
+          ;; Expansion refines Lexy identifiers. In Closer the source role
+          ;; wins where a name or a template expands to a string literal.
+          [(lexy) (merge-semantic-tokens reader-tokens trace-tokens)]
+          [(closer/meanings) (merge-semantic-tokens trace-tokens reader-tokens)]
+          [else reader-tokens])])]
     [else
      (define sexp-comment-tokens
        (sort (doc-sexp-comment-semantic-tokens doc) < #:key SemanticToken-start))
@@ -722,12 +728,21 @@
 
 (define/contract (doc-hover-data doc pos)
   (-> Doc? Pos? (values Hover-Card? (or/c Range? #f)))
+  (define pos* (doc-pos->abs-pos doc pos))
+  (define-values (start end info)
+    (lexer-state-reader-details (doc-lexer-state doc) (Doc-uri doc) pos*))
+  (define body (and info (hash-ref info 'hover #f)))
+  (if (and (string? body) (not (string=? body "")))
+      (values (Hover-Card #f #f #f #f (Hover-Documentation body #f))
+              (abs-range->range doc start end))
+      (trace-hover-data doc pos*)))
+
+(define (trace-hover-data doc pos*)
   (define doc-trace (Doc-trace doc))
   (define hover-service (send doc-trace get-hover))
   (define declaration-service (send doc-trace get-declaration))
   (define typed-racket-service
     (send doc-trace get-typed-racket))
-  (define pos* (doc-pos->abs-pos doc pos))
   (define-values (start end annotation)
     (send hover-service annotation-at pos*))
   (define-values (type-start type-end type-text)
@@ -979,6 +994,14 @@
                                      (CompletionListItemDefaults #:editRange edit-range)
                                      omitted)
                   #:items items))
+
+;; Capture the reader's resolver while the buffer is locked. The definition
+;; request can then look in the target file after releasing this document.
+(define (doc-reader-definition-resolver doc pos)
+  (define-values (_start _end info)
+    (lexer-state-reader-details (doc-lexer-state doc) (Doc-uri doc) (doc-pos->abs-pos doc pos)))
+  (define locate (and info (hash-ref info 'definition #f)))
+  (and (procedure? locate) locate))
 
 ;; Document-local capture only. A cross-file import is returned as a
 ;; `Module-Binding`. LSP composition turns that binding into a location only
@@ -1304,6 +1327,7 @@
          (struct-out Document-Reference-Result)
          doc-completion
          doc-definition
+         doc-reader-definition-resolver
          doc-references
          doc-highlights
          doc-rename
