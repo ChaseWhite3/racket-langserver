@@ -283,6 +283,11 @@
                       #:suffixes '("lxy")
                       #:body-mode 'non-sexp
                       #:format? #f)
+    (Language-Spec~kw #:name 'lexy/closer
+                      #:name-rx #px"^lexy/closer(?:/requirements)?$"
+                      #:suffixes '()
+                      #:body-mode 'non-sexp
+                      #:format? #f)
     (Language-Spec~kw #:name 'closer/meanings
                       #:name-rx #px"^closer/meanings$"
                       #:suffixes '()

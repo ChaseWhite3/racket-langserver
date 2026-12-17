@@ -472,7 +472,7 @@
           ;; Expansion refines Lexy identifiers. In Closer the source role
           ;; wins where a name or a template expands to a string literal.
           [(lexy) (merge-semantic-tokens reader-tokens trace-tokens)]
-          [(closer/meanings) (merge-semantic-tokens trace-tokens reader-tokens)]
+          [(closer/meanings lexy/closer) (merge-semantic-tokens trace-tokens reader-tokens)]
           [else reader-tokens])])]
     [else
      (define sexp-comment-tokens
@@ -1008,7 +1008,14 @@
 ;; on the shared analysis route, after this document's lock is released.
 (define/contract (doc-definition doc uri pos)
   (-> Doc? string? Pos? (or/c Location? Module-Binding? #f))
-  (define definition-range (doc-definition-at doc pos))
+  ;; Source roles can expand to strings. Resolve local links against this
+  ;; document snapshot, including unsaved edits and UTF-16 positions.
+  (define-values (_start _end info)
+    (lexer-state-reader-details (doc-lexer-state doc) uri (doc-pos->abs-pos doc pos)))
+  (define local (and info (hash-ref info 'local-definition #f)))
+  (define definition-range
+    (if local (abs-range->range doc (CharRange-start local) (CharRange-end local))
+        (doc-definition-at doc pos)))
   (cond
     [definition-range
      (Location #:uri uri

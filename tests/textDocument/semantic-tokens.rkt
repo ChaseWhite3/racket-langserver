@@ -80,3 +80,22 @@
           (client-wait-notification lsp)
           (check-equal? (lsp-result! lsp full uri)
                         (json {#:data '(1 0 9 5 0)})))))))
+
+(module+ test
+  (require "../../doclib/lexer/lexy.rkt")
+  (define lexy-reader
+    (with-handlers ([exn:missing-module? (lambda (_) #f)])
+      (dynamic-require 'lexy/lexpr 'read-lexpr-token-spans (lambda () #f))))
+  (when lexy-reader
+    ;; Do not expand an optional Closer project just to test lexical scope.
+    (test-case "Closer recipes keep same-spelling parameters local after an edit"
+      (for ([name '("user" "person")])
+        (define text (string-append "recipe first [user Person] as one @\n  add @user\n\n"
+                                    "recipe next [" name " Person] as two @\n  add @" name "\n"))
+        (define spans (dialect-spans lexy-reader text 'closer))
+        (check-equal?
+         (for/list ([s spans] #:when (and (pair? (cdddr s)) (hash? (cadddr s))))
+           (define to (hash-ref (cadddr s) 'local-definition))
+           (list (substring text (car s) (cadr s)) (car to) (substring text (car to) (cdr to))))
+         (list (list "user" 14 "user")
+               (list name (add1 (car (cadr (regexp-match-positions* #rx"\\[" text)))) name)))))))

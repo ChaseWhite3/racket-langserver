@@ -6,6 +6,7 @@
          "../doc-lang.rkt"
          "../lazy-cache.rkt"
          "../textbuffer/text-port.rkt"
+         "lexy.rkt"
          "scan.rkt"
          "snapshot.rkt"
          "token-tree.rkt"
@@ -93,7 +94,10 @@
     (define mods
       (match tail
         [(cons (? hash? info) mods)
-         (interval-map-set! details (+ start from) (+ start to) info)
+         (define rel (hash-ref info 'local-definition #f))
+         (interval-map-set! details (+ start from) (+ start to)
+                            (if rel (hash-set info 'local-definition
+                                              (CharRange (+ start (car rel)) (+ start (cdr rel)))) info))
          mods]
         [_ tail]))
     (define token
@@ -121,10 +125,14 @@
        (with-handlers ([exn:fail:read? (lambda (_) #f)])
          (reader-spans->tokens (lambda (body) (reader (open-input-text body))) text start))))
 
+(define (lexy-dialect-tokens text start dialect)
+  (define reader (lookup-reader 'lexy/lexpr 'read-lexpr-token-spans))
+  (and reader (reader-spans->tokens (lambda (s) (dialect-spans reader s dialect)) text start)))
+
 (define (lexer-state-reader-analysis state uri)
   (define policy (LexerState-language-policy state))
   (define lang (Language-Policy-policy-language policy))
-  (and (memq lang '(lexy closer/meanings unrecognized-language))
+  (and (memq lang '(lexy lexy/closer closer/meanings unrecognized-language))
        (call-with-lazy-cache!
         (LexerState-reader-token-cache state)
         (lambda ()
@@ -136,7 +144,12 @@
              (define reader (lexy-span-reader))
              (and reader (reader-spans->tokens reader text (if range (CharRange-end range) 0)))]
             [(HashLangReader-Header _ range _)
-             (custom-reader-tokens text (CharRange-end range) uri)]
+             (or (custom-reader-tokens text (CharRange-end range) uri)
+                 (and uri (equal? (uri->suffix uri) "lxy")
+                      (lexy-dialect-tokens text (CharRange-end range) 'term)))]
+            [(HashLang-Header chain range _) #:when (eq? lang 'lexy/closer)
+             (lexy-dialect-tokens text (CharRange-end range)
+                                   (if (member "lexy/closer/requirements" chain) 'requirements 'closer))]
             [(HashLang-Header '("closer/meanings") range _)
              (closer-role-analysis text (CharRange-end range))]
             [_ #f])))))
