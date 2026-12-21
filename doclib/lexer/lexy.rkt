@@ -1,8 +1,31 @@
 #lang racket/base
 ;; Lexy supplies located Lexprs, even when the requested Closer pack
 ;; cannot expand yet. Only connect bindings introduced by these forms.
-(require racket/list racket/match)
+(require racket/list racket/match syntax/parse syntax/srcloc)
 (provide dialect-spans)
+
+;; A declaration keyword such as recipe is consumed before macro expansion.
+;; On F12, read (never evaluate) the installed reader's actual syntax-parse
+;; clauses. Ignore comments, datum-literals and unrelated uses of the word.
+(define (declaration-location word)
+  (define source (collection-file-path "reader.rkt" "lexy" "closer" "lang"))
+  (call-with-input-file source
+    (lambda (in)
+      (port-count-lines! in)
+      (read-line in 'any) ; skip #lang
+      (for/or ([form (in-port (lambda (p) (read-syntax source p)) in)])
+        (syntax-parse form
+          #:datum-literals (define declaration syntax-parse)
+          [(define (declaration _) (syntax-parse _ entry ...))
+           (for/or ([clause (attribute entry)])
+             (syntax-parse clause
+               [(((~datum #%line) ((~datum ~and) _ key:id) arg ...) . _)
+                #:when (and (eq? word (syntax-e #'key))
+                            ;; The plain kind declaration has one operand.
+                            (or (not (eq? word 'kind)) (= 1 (length (attribute arg)))))
+                (build-source-location #'key)]
+               [_ #f]))]
+          [_ #f])))))
 
 (define (dialect-spans read-spans text dialect)
   (define requirements? (eq? dialect 'requirements))
@@ -91,6 +114,14 @@
   (for ([line ordered])
     (set! parameters (make-hasheq))
     (define (parameter! t) (declare! parameters t 'parameter))
+    (when (eq? dialect 'closer)
+      (match (parts line)
+        [(list _ head args ...)
+         (define word (syntax-e head))
+         (when (or (memq word '(name recipe verb relation unit scoping hypothesis))
+                   (and (eq? word 'kind) (= 1 (length args))))
+           (mark! head 'keyword (hasheq 'definition (lambda () (declaration-location word)))))]
+        [_ (void)]))
     (match (parts line)
       [(list _ (app syntax-e 'fun) head body) #:when (eq? (tag head) '#%fun-app)
        (match (parts head)

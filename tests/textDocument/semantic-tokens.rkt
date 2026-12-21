@@ -82,11 +82,28 @@
                         (json {#:data '(1 0 9 5 0)})))))))
 
 (module+ test
-  (require "../../doclib/lexer/lexy.rkt")
+  (require racket/port "../../doclib/lexer/lexy.rkt")
   (define lexy-reader
     (with-handlers ([exn:missing-module? (lambda (_) #f)])
       (dynamic-require 'lexy/lexpr 'read-lexpr-token-spans (lambda () #f))))
   (when lexy-reader
+    (test-case "Only the Closer declaration head goes to the reader rule"
+      (define text "recipe put [recipe Item] as put-item @\r\n  recipe @recipe\r\n")
+      (define (resolvers dialect)
+        (for/list ([s (dialect-spans lexy-reader text dialect)]
+                   #:when (and (pair? (cdddr s)) (hash? (cadddr s))
+                               (hash-ref (cadddr s) 'definition #f)))
+          (hash-ref (cadddr s) 'definition)))
+      (check-equal? (resolvers 'term) '())
+      (check-equal? (resolvers 'requirements) '())
+      (define targets (resolvers 'closer))
+      (check-equal? (length targets) 1)
+      (define loc ((car targets)))
+      (define source (collection-file-path "reader.rkt" "lexy" "closer" "lang"))
+      (check-equal? (srcloc-source loc) source)
+      (define line (list-ref (call-with-input-file source port->lines) (sub1 (srcloc-line loc))))
+      (check-true (regexp-match? #rx"^ *[[][(]#%line [(]~and kw recipe[)]" line))
+      (check-equal? (substring line (srcloc-column loc) (+ (srcloc-column loc) (srcloc-span loc))) "recipe"))
     ;; Do not expand an optional Closer project just to test lexical scope.
     (test-case "Closer recipes keep same-spelling parameters local after an edit"
       (for ([name '("user" "person")])
@@ -94,7 +111,8 @@
                                     "recipe next [" name " Person] as two @\n  add @" name "\n"))
         (define spans (dialect-spans lexy-reader text 'closer))
         (check-equal?
-         (for/list ([s spans] #:when (and (pair? (cdddr s)) (hash? (cadddr s))))
+         (for/list ([s spans] #:when (and (pair? (cdddr s)) (hash? (cadddr s))
+                                         (hash-ref (cadddr s) 'local-definition #f)))
            (define to (hash-ref (cadddr s) 'local-definition))
            (list (substring text (car s) (cadr s)) (car to) (substring text (car to) (cdr to))))
          (list (list "user" 14 "user")
