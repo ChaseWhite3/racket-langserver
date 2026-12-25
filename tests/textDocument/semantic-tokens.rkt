@@ -82,6 +82,37 @@
                         (json {#:data '(1 0 9 5 0)})))))))
 
 (module+ test
+  ;; A language this server has no policy for describes itself through its
+  ;; reader: the same hook a `#lang reader` module has. Grid rules is such a
+  ;; language, in the optional Lexy checkout.
+  (when (with-handlers ([exn:fail? (lambda (_) #f)])
+          (collection-file-path "editor.rkt" "lexy" "experiments" "grid-rules"))
+    (test-case "An unrecognized #lang supplies its own tokens, hovers and definitions"
+      (define uri "file:///fill.lxy")
+      (define text (string-append "#lang lexy/experiments/grid-rules\ncell a a\ncell b b\n\n"
+                                  "rule fill :\n  a\n  to\n  b\n\nboard :\n  a a\n"))
+      (with-document uri text
+        (lambda (lsp)
+          ;; keyword 7, comment 5, type 8, function 1; the last number marks a declaration.
+          (check-equal? (lsp-result! lsp "textDocument/semanticTokens/full" uri)
+                        (json {#:data '(1 0 4 7 0 0 5 1 5 1 0 2 1 5 0
+                                        1 0 4 7 0 0 5 1 8 1 0 2 1 8 0
+                                        2 0 4 7 0 0 5 4 1 1
+                                        1 2 1 5 0 1 2 2 7 0 1 2 1 8 0
+                                        2 0 5 7 0 1 2 1 5 0 0 2 1 5 0)}))
+          (define (at line character) (hasheq 'position (hasheq 'line line 'character character)))
+          (check-regexp-match #rx"The cell `b`, written `b`"
+                              (hash-ref (lsp-result! lsp "textDocument/hover" uri (at 7 2)) 'contents))
+          (check-regexp-match #rx"It fires 4 times on the 4 boards that can be reached"
+                              (hash-ref (lsp-result! lsp "textDocument/hover" uri (at 4 6)) 'contents))
+          (check-equal? (hash-ref (hash-ref (lsp-result! lsp "textDocument/definition" uri (at 7 2)) 'range) 'start)
+                        (hasheq 'line 2 'character 5))
+          ;; A file being typed keeps its colours while it is not a model.
+          (change! lsp uri (string-append text "  a\n") 1)
+          (client-wait-notification lsp)
+          (check-equal? (length (hash-ref (lsp-result! lsp "textDocument/semanticTokens/full" uri) 'data)) 75))))))
+
+(module+ test
   (require racket/port "../../doclib/lexer/lexy.rkt")
   (define lexy-reader
     (with-handlers ([exn:missing-module? (lambda (_) #f)])

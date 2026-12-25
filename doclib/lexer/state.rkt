@@ -152,6 +152,10 @@
                                    (if (member "lexy/closer/requirements" chain) 'requirements 'closer))]
             [(HashLang-Header '("closer/meanings") range _)
              (closer-role-analysis text (CharRange-end range))]
+            ;; A language this server has no policy for may still describe
+            ;; itself, as a `#lang reader` module can.
+            [(HashLang-Header _ range _) #:when (eq? lang 'unrecognized-language)
+             (custom-reader-tokens text (CharRange-end range) uri)]
             [_ #f])))))
 
 (define (lexer-state-reader-tokens state uri)
