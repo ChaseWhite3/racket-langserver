@@ -113,6 +113,98 @@
           (check-equal? (length (hash-ref (lsp-result! lsp "textDocument/semanticTokens/full" uri) 'data)) 75))))))
 
 (module+ test
+  ;; A Closer language says what an editor shows of it through its own reader,
+  ;; in the optional Lexy checkout. The server asks it first and keeps its own
+  ;; walker for a Lexy whose readers give no answer.
+  (require racket/file "../../doclib/lexer/state.rkt")
+  (define closer-text
+    (string-append "#lang lexy/closer\n"
+                   "macro level(STATE, words) :\n"
+                   "  verb drive [output] to ,words as drive-<words> :\n"
+                   "    output is Output leaves ,STATE\n"
+                   "\n"
+                   "kind Output states IDLE ZERO\n"
+                   "level(ZERO, {zero})\n"
+                   "\n"
+                   "verb release [item] as release-item :\n"
+                   "  item is Output leaves IDLE\n"))
+  ;; Do not expand an optional Closer project to test what its reader says:
+  ;; ask as a document does, without the document.
+  (define closer-uri "file:///levels.lxy")
+  (define (closer-analysis)
+    (define state (build-lexer-state closer-text closer-uri))
+    (values (lexer-state-reader-tokens state closer-uri)
+            (lambda (pos)
+              (define-values (_start _end info) (lexer-state-reader-details state closer-uri pos))
+              info)))
+  (define (type-at tokens start)
+    (for/first ([t (in-list tokens)] #:when (= start (SemanticToken-start t)))
+      (list* (SemanticTokenType-v (SemanticToken-type t))
+             (map SemanticTokenModifier-v (SemanticToken-modifiers t)))))
+  (define (offset-of rx) (caar (regexp-match-positions rx closer-text)))
+  (when (with-handlers ([exn:fail? (lambda (_) #f)])
+          (file-exists? (collection-file-path "editor.rkt" "lexy" "closer")))
+    (test-case "A Closer language's own reader supplies its tokens, hovers and definitions"
+      (define-values (tokens said) (closer-analysis))
+      ;; `macro` is a keyword, its name a declared function and each
+      ;; parameter a declared parameter: the walker knows none of them.
+      (check-equal? (type-at tokens (offset-of #rx"macro")) '(keyword))
+      (check-equal? (type-at tokens (offset-of #rx"level[(]STATE")) '(function definition))
+      (check-equal? (type-at tokens (offset-of #rx"STATE, words")) '(parameter definition))
+      ;; What the walker colours is coloured still.
+      (check-equal? (type-at tokens (offset-of #rx"kind Output")) '(keyword))
+      (check-equal? (type-at tokens (offset-of #rx"Output states")) '(type definition))
+      (define call (said (offset-of #rx"level[(]ZERO")))
+      (check-regexp-match #rx"A call of `level` [(]line 2[)], with `STATE` as `ZERO` and `words` as `zero`"
+                          (hash-ref call 'hover))
+      (check-regexp-match #rx"It writes the verb `drive-zero`" (hash-ref call 'hover))
+      (check-equal? (hash-ref call 'local-definition)
+                    (CharRange (offset-of #rx"level[(]STATE") (+ 5 (offset-of #rx"level[(]STATE"))))
+      (check-regexp-match #rx"a state of `Output`.*Left by `drive-zero`"
+                          (hash-ref (said (offset-of #rx"ZERO\n")) 'hover))
+      (check-equal? (type-at tokens (offset-of #rx"release-item")) '(function definition))
+      (check-equal? (hash-ref (said (offset-of #rx"item is")) 'local-definition)
+                    (CharRange (offset-of #rx"item[]]") (+ 4 (offset-of #rx"item[]]")))))
+    (test-case "The requirements and the words of a Closer language are asked of their readers too"
+      (define (hover-at text rx)
+        (define state (build-lexer-state text closer-uri))
+        (define-values (_start _end info)
+          (lexer-state-reader-details state closer-uri (caar (regexp-match-positions rx text))))
+        (and info (hash-ref info 'hover #f)))
+      (check-equal? (hover-at "#lang lexy/closer/requirements\nR_1 :\n  source {Drink water.}\n\nR_2 :\n  reads R_1\n" #rx"R_1")
+                    "**R_1** is read by `R_2`.")
+      (check-equal? (hover-at "#lang lexy/closer/ccg\nword hush [alarm Alarm] means step stop-alarm\n" #rx"stop-alarm")
+                    "The step `stop-alarm`, said `hush`."))
+    (test-case "A Closer reader with no answer still gets the server's walker"
+      ;; An older Lexy: the same language, with a reader that says nothing of
+      ;; itself, found before this checkout's.
+      (define older (make-temporary-file "older-lexy-~a" 'directory))
+      (dynamic-wind
+       void
+       (lambda ()
+         (make-directory* (build-path older "lexy" "closer" "lang"))
+         (call-with-output-file (build-path older "lexy" "closer" "lang" "reader.rkt")
+           (lambda (out)
+             (void (write-string (string-append "#lang s-exp syntax/module-reader\nracket/base\n"
+                                                "#:whole-body-readers? #t\n"
+                                                "#:read-syntax (lambda (source in) '())\n"
+                                                "#:read (lambda (in) '())\n")
+                                 out))))
+         (parameterize ([current-library-collection-paths (cons older (current-library-collection-paths))]
+                        [current-namespace (make-base-empty-namespace)])
+           (define-values (tokens said) (closer-analysis))
+           ;; The walker says nothing on hover and does not know `macro`.
+           (check-false (said (offset-of #rx"macro")))
+           (check-equal? (type-at tokens (offset-of #rx"macro")) '(variable))
+           ;; It does know a kind, and a verb's name and roles.
+           (check-equal? (type-at tokens (offset-of #rx"kind Output")) '(keyword))
+           (check-equal? (type-at tokens (offset-of #rx"Output states")) '(type definition))
+           (check-equal? (type-at tokens (offset-of #rx"release-item")) '(function definition))
+           (check-equal? (hash-ref (said (offset-of #rx"item is")) 'local-definition)
+                         (CharRange (offset-of #rx"item[]]") (+ 4 (offset-of #rx"item[]]"))))))
+       (lambda () (delete-directory/files older))))))
+
+(module+ test
   (require racket/port "../../doclib/lexer/lexy.rkt")
   (define lexy-reader
     (with-handlers ([exn:missing-module? (lambda (_) #f)])

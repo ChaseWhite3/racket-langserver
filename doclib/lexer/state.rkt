@@ -147,9 +147,15 @@
              (or (custom-reader-tokens text (CharRange-end range) uri)
                  (and uri (equal? (uri->suffix uri) "lxy")
                       (lexy-dialect-tokens text (CharRange-end range) 'term)))]
+            ;; A Closer language says what an editor shows of it through its
+            ;; own reader. An older Lexy gives no answer and gets this
+            ;; server's walker, as before.
             [(HashLang-Header chain range _) #:when (eq? lang 'lexy/closer)
-             (lexy-dialect-tokens text (CharRange-end range)
-                                   (if (member "lexy/closer/requirements" chain) 'requirements 'closer))]
+             (define own (custom-reader-tokens text (CharRange-end range) uri))
+             (if (and own (pair? (reader-analysis-tokens own)))
+                 own
+                 (lexy-dialect-tokens text (CharRange-end range)
+                                      (if (member "lexy/closer/requirements" chain) 'requirements 'closer)))]
             [(HashLang-Header '("closer/meanings") range _)
              (closer-role-analysis text (CharRange-end range))]
             ;; A language this server has no policy for may still describe
